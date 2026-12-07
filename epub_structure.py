@@ -606,32 +606,47 @@ def _extract_chapter_info(opf_dir: str, spine_hrefs: list, book_title: str = '')
                 if idx == 0 and body_words <= 15 and (has_img or any(k in stem for k in ('cover', 'cvi', 'titlepage', 'cubierta'))):
                     is_cover = True
 
-                # 1. Prefer Number-First header (.x4-ch-num + .x4-ch-title, or .x4-ch-label) inside first .x4-chapter-header
-                num_txt = ""
-                sub_txt = ""
-                lbl_txt = ""
-                first_hdr = None
-                for el in root.iter():
-                    if isinstance(el.tag, str) and 'x4-chapter-header' in (el.get('class') or '').split():
-                        first_hdr = el
-                        break
-                if first_hdr is not None:
-                    for el in first_hdr.iter():
+                # 0. Explicit continuation label set by chapter_splitter (e.g. "November, 1949 (1/2)")
+                if not is_cover and Path(clean_href).name not in ('x4_cover.xhtml', 'x4_title.xhtml'):
+                    for el in root.iter():
                         if not isinstance(el.tag, str):
                             continue
-                        cls = (el.get('class') or '').split()
-                        if 'x4-ch-num' in cls and not num_txt:
-                            num_txt = ' '.join(''.join(el.itertext()).split())
-                        elif 'x4-ch-title' in cls and not sub_txt:
-                            sub_txt = ' '.join(''.join(el.itertext()).split())
-                        elif 'x4-ch-label' in cls and not lbl_txt:
-                            lbl_txt = ' '.join(''.join(el.itertext()).split())
-                if num_txt and _has_alnum(num_txt):
-                    is_ch_num = num_txt.isdigit() and int(num_txt) < 500
-                    prefix = f"Chapter {num_txt}" if is_ch_num else num_txt
-                    title = f"{prefix}: {sub_txt}" if sub_txt else prefix
-                elif lbl_txt and _has_alnum(lbl_txt):
-                    title = f"{lbl_txt}: {sub_txt}" if sub_txt else lbl_txt
+                        ltag = el.tag.split('}')[-1].lower()
+                        if ltag == 'body':
+                            break
+                        if ltag == 'meta' and (el.get('name') or '').strip().lower() == 'x4-split-title':
+                            st = ' '.join((el.get('content') or '').split())
+                            if st and _has_alnum(st):
+                                title = st[:90]
+                                break
+
+                # 1. Prefer Number-First header (.x4-ch-num + .x4-ch-title, or .x4-ch-label) inside first .x4-chapter-header
+                if not title:
+                    num_txt = ""
+                    sub_txt = ""
+                    lbl_txt = ""
+                    first_hdr = None
+                    for el in root.iter():
+                        if isinstance(el.tag, str) and 'x4-chapter-header' in (el.get('class') or '').split():
+                            first_hdr = el
+                            break
+                    if first_hdr is not None:
+                        for el in first_hdr.iter():
+                            if not isinstance(el.tag, str):
+                                continue
+                            cls = (el.get('class') or '').split()
+                            if 'x4-ch-num' in cls and not num_txt:
+                                num_txt = ' '.join(''.join(el.itertext()).split())
+                            elif 'x4-ch-title' in cls and not sub_txt:
+                                sub_txt = ' '.join(''.join(el.itertext()).split())
+                            elif 'x4-ch-label' in cls and not lbl_txt:
+                                lbl_txt = ' '.join(''.join(el.itertext()).split())
+                    if num_txt and _has_alnum(num_txt):
+                        is_ch_num = num_txt.isdigit() and int(num_txt) < 500
+                        prefix = f"Chapter {num_txt}" if is_ch_num else num_txt
+                        title = f"{prefix}: {sub_txt}" if sub_txt else prefix
+                    elif lbl_txt and _has_alnum(lbl_txt):
+                        title = f"{lbl_txt}: {sub_txt}" if sub_txt else lbl_txt
 
                 # 2. Try first heading(s) before prose (joins split <h1>CHAPTER</h1><h1>1</h1>)
                 if not title:
@@ -846,6 +861,37 @@ def _extract_chapter_info(opf_dir: str, spine_hrefs: list, book_title: str = '')
     ):
         for new_n, (ci, _) in enumerate(sec_indices, 1):
             chapters[ci]['title'] = f"Section {new_n}"
+
+    # Renumber contiguous '<Title> (k/M)' split runs if Pass 2 trimmed a leading/trailing chunk
+    split_pat = re.compile(r"^(.+?)\s+\((\d+)/(\d+)\)$")
+    i_run = 0
+    while i_run < len(chapters):
+        ch_r = chapters[i_run]
+        if ch_r.get('is_cover'):
+            i_run += 1
+            continue
+        m_r = split_pat.match(ch_r['title'].strip())
+        if not m_r:
+            i_run += 1
+            continue
+        base_r = m_r.group(1)
+        run_items = [(i_run, int(m_r.group(2)), int(m_r.group(3)))]
+        j_run = i_run + 1
+        while j_run < len(chapters):
+            if chapters[j_run].get('is_cover'):
+                break
+            m_next = split_pat.match(chapters[j_run]['title'].strip())
+            if not m_next or m_next.group(1) != base_r:
+                break
+            run_items.append((j_run, int(m_next.group(2)), int(m_next.group(3))))
+            j_run += 1
+        k_len = len(run_items)
+        if k_len == 1:
+            chapters[run_items[0][0]]['title'] = base_r
+        elif any(idx_val != pos or tot_val != k_len for pos, (_, idx_val, tot_val) in enumerate(run_items, 1)):
+            for pos, (ci_r, _, _) in enumerate(run_items, 1):
+                chapters[ci_r]['title'] = f"{base_r} ({pos}/{k_len})"
+        i_run = j_run
 
     for ch in chapters:
         ch.pop('_from_title_tag', None)

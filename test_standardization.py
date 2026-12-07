@@ -811,8 +811,8 @@ def test_giant_headingless_fallback_splitter_and_table_overflow_css(tmp_path):
         f'<p style="page-break-before: always;">Final break begins here {"word " * 995}</p>'
         f'{"".join([para_1k] * 10)}'
     )
-    # Tier 3: 35k words, pure continuous paragraphs
-    tier3_body = "".join([para_1k] * 35)
+    # Tier 3: 52k words, pure continuous paragraphs
+    tier3_body = "".join([para_1k] * 52)
 
     opf = """<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/opf" version="2.0" unique-identifier="uid">
@@ -855,7 +855,7 @@ def test_giant_headingless_fallback_splitter_and_table_overflow_css(tmp_path):
     assert report.success, report.error
     # All 3 giant files split -> 3 + 3 + 2 = 8 story chapters total (+1 title page = 9)
     assert report.chapters_split >= 8
-    assert report.word_count_story >= 96000  # zero words lost during splitting!
+    assert report.word_count_story >= 113000  # zero words lost during splitting!
 
     with zipfile.ZipFile(dst) as zf:
         names = set(zf.namelist())
@@ -882,7 +882,11 @@ def test_giant_headingless_fallback_splitter_and_table_overflow_css(tmp_path):
         assert "Introductory Essay" in labels
         assert "First Chronicle" in labels
         assert "Second Chronicle" in labels
-        assert "Section 1" in labels
+        assert "Part Two (1/3)" in labels
+        assert "Part Two (2/3)" in labels
+        assert "Part Two (3/3)" in labels
+        assert "Part Three (1/2)" in labels
+        assert "Part Three (2/2)" in labels
         assert "part0002" not in labels
 
 
@@ -1828,3 +1832,112 @@ def test_crossink_no_important_and_indent_hygiene(tmp_path):
         assert "x4-first" not in (anchor_p.get("class") or "").split()
         assert "x4-first" in (first_p.get("class") or "").split()
         assert "x4-first" not in (second_p.get("class") or "").split()
+
+
+def test_continuous_chapter_50k_threshold_scene_snap_and_part_labels(tmp_path):
+    """
+    1) A 35k-word continuous chapter stays intact (not split at 30k into Section 2).
+    2) A 56k-word chapter with dialogue at the 50% midpoint and a CSS (.leading/.fp) scene break
+       within the split window snaps cleanly to the scene break and labels parts '(1/2)' and '(2/2)'.
+    3) A 56k-word chapter without scene breaks skips dialogue around the midpoint and splits on narration.
+    """
+    src = tmp_path / "smart_split.epub"
+    dst = tmp_path / "smart_split_x4.epub"
+
+    narr_1k = "<p>The garden path wound gently down toward the riverbank. " + " ".join(["narrative"] * 991) + "</p>"
+    dlg_1k = "<p>\u2018You really think so?\u2019 she asked across the table. " + " ".join(["dialogue"] * 991) + "</p>"
+
+    ch1_body = "<h1>October, 1948</h1>" + "".join([narr_1k] * 35)
+    ch2_body = (
+        "<h1>November, 1949</h1>"
+        + "".join([narr_1k] * 25)
+        + '<p class="leading">Before the scene break ended the evening. ' + " ".join(["scene"] * 990) + "</p>"
+        + '<p class="fp">SCENE_BREAK_ANCHOR The next morning brought clear skies. ' + " ".join(["fresh"] * 990) + "</p>"
+        + "".join([dlg_1k] * 5)
+        + "".join([narr_1k] * 24)
+    )
+    ch3_body = (
+        "<h1>June, 1950</h1>"
+        + "".join([narr_1k] * 26)
+        + "".join([dlg_1k] * 4)
+        + "".join([narr_1k] * 26)
+    )
+
+    opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:smart-split</dc:identifier>
+    <dc:title>Floating Chapters</dc:title><dc:creator>Author</dc:creator><dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="cov" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c3" href="ch3.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx">
+    <itemref idref="c1"/><itemref idref="c2"/><itemref idref="c3"/>
+  </spine>
+</package>"""
+    ncx = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+        '<head><meta name="dtb:uid" content="urn:uuid:smart-split"/></head>'
+        '<docTitle><text>Floating Chapters</text></docTitle>'
+        '<navMap>'
+        '<navPoint id="p1" playOrder="1"><navLabel><text>October, 1948</text></navLabel><content src="ch1.xhtml"/></navPoint>'
+        '<navPoint id="p2" playOrder="2"><navLabel><text>November, 1949</text></navLabel><content src="ch2.xhtml"/></navPoint>'
+        '<navPoint id="p3" playOrder="3"><navLabel><text>June, 1950</text></navLabel><content src="ch3.xhtml"/></navPoint>'
+        '</navMap></ncx>'
+    )
+    css = ".leading { margin-bottom: 1em; }\n.fp { text-indent: 0; }\n"
+    _write_test_epub(
+        src,
+        {
+            "cover.jpg": _jpg_bytes(480, 720, (50, 50, 50)),
+            "toc.ncx": ncx,
+            "style.css": css,
+            "ch1.xhtml": _xhtml(ch1_body, title="October, 1948", extra_head='<link rel="stylesheet" type="text/css" href="style.css"/>'),
+            "ch2.xhtml": _xhtml(ch2_body, title="November, 1949", extra_head='<link rel="stylesheet" type="text/css" href="style.css"/>'),
+            "ch3.xhtml": _xhtml(ch3_body, title="June, 1950", extra_head='<link rel="stylesheet" type="text/css" href="style.css"/>'),
+        },
+        opf,
+    )
+
+    report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
+    assert report.success, report.error
+
+    with zipfile.ZipFile(dst) as zf:
+        names = set(zf.namelist())
+        # 35k chapter stays unsplit
+        assert "OEBPS/ch1.xhtml" in names
+        assert "OEBPS/ch1_ch001.xhtml" not in names
+
+        # 56k chapters split into 2 parts
+        assert "OEBPS/ch2_ch001.xhtml" in names
+        assert "OEBPS/ch2_ch002.xhtml" in names
+        assert "OEBPS/ch3_ch001.xhtml" in names
+        assert "OEBPS/ch3_ch002.xhtml" in names
+
+        # Scene break snap on ch2
+        c2_part2_doc = etree.fromstring(zf.read("OEBPS/ch2_ch002.xhtml"))
+        c2_first_p = next(el for el in c2_part2_doc.iter() if el.tag.endswith("}p") or el.tag == "p")
+        assert "SCENE_BREAK_ANCHOR" in "".join(c2_first_p.itertext())
+
+        # Non-dialogue snap on ch3
+        c3_part2_doc = etree.fromstring(zf.read("OEBPS/ch3_ch002.xhtml"))
+        c3_first_p = next(el for el in c3_part2_doc.iter() if el.tag.endswith("}p") or el.tag == "p")
+        c3_first_txt = "".join(c3_first_p.itertext()).lstrip()
+        assert not c3_first_txt.startswith("\u2018")
+
+        ncx_root = etree.fromstring(zf.read("OEBPS/toc.ncx"))
+        labels = [el.text for el in ncx_root.xpath("//*[local-name()='navLabel']/*[local-name()='text']")]
+        assert labels == [
+            "October, 1948",
+            "November, 1949 (1/2)",
+            "November, 1949 (2/2)",
+            "June, 1950 (1/2)",
+            "June, 1950 (2/2)",
+        ]

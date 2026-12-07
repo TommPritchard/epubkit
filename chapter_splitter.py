@@ -43,7 +43,8 @@ EXPLICIT_CHAPTER_PREFIX_RE = re.compile(
 )
 
 GIANT_CHAPTER_WORD_THRESHOLD = 30000
-FALLBACK_CHUNK_TARGET_WORDS = 18000
+CONTINUOUS_CHAPTER_SPLIT_THRESHOLD = 50000
+FALLBACK_CHUNK_TARGET_WORDS = 25000
 
 _PAGE_BREAK_STYLE_RE = re.compile(
     r"(?:page-break-before\s*:\s*always|break-before\s*:\s*(?:always|page))",
@@ -57,6 +58,16 @@ _GENERIC_STEM_RE = re.compile(
     r"^(?:part|chapter|chap|ch|sec|section|split|text|index|body|book|file)[_-]?\d+$|^.+split_\d+$",
     re.I,
 )
+_CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+_CSS_RULE_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}", re.S)
+_CSS_CLASS_TOK_RE = re.compile(r"\.([A-Za-z0-9_-]+)")
+_GAP_AFTER_NAME_RE = re.compile(r"^(?:leading|space[-_]?break|scene[-_]?break|section[-_]?break)$", re.I)
+_GAP_BEFORE_NAME_RE = re.compile(r"^(?:fp|first|no[-_]?indent|noindent|space[-_]?above|scene[-_]?break)$", re.I)
+_GENERIC_BAD_TITLE_RE = re.compile(
+    r"^(?:section\s+\d+|unnamed|untitled|unknown|title\s*page|table\s+of\s+contents|contents|toc|cover)$",
+    re.I,
+)
+_DIALOGUE_START_CHARS = ('"', "'", "\u201c", "\u2018", "\u00ab", "\u201e", "\u2014", "\u2013")
 
 
 @dataclass
@@ -202,20 +213,39 @@ def _slice_subtree(
     return (left if left_has_content else None, right if right_has_content else None)
 
 
-def _clone_doc_with_body(template_root: etree._Element, new_body: etree._Element, title_text: str) -> etree._Element:
-    """Clone <head> from template_root and attach `new_body` with updated <title>."""
+def _clone_doc_with_body(
+    template_root: etree._Element,
+    new_body: etree._Element,
+    title_text: str,
+    split_meta_title: str = "",
+) -> etree._Element:
+    """Clone <head> from template_root and attach `new_body` with updated <title> and optional split metadata."""
     new_root = etree.Element(template_root.tag, attrib=dict(template_root.attrib), nsmap=template_root.nsmap)
+    head_el: etree._Element | None = None
     for child in template_root:
         if local_name(child.tag) == "body":
             new_root.append(new_body)
         else:
             cloned = copy.deepcopy(child)
             if local_name(cloned.tag) == "head":
+                head_el = cloned
                 for hchild in cloned:
                     if local_name(hchild.tag) == "title":
                         hchild.text = title_text
                         break
             new_root.append(cloned)
+    if split_meta_title:
+        if head_el is None:
+            head_el = etree.Element(f"{{{NS_XHTML}}}head")
+            new_root.insert(0, head_el)
+        meta_el = next(
+            (el for el in head_el if _is_element(el) and local_name(el.tag) == "meta" and el.get("name") == "x4-split-title"),
+            None,
+        )
+        if meta_el is None:
+            meta_el = etree.SubElement(head_el, f"{{{NS_XHTML}}}meta")
+            meta_el.set("name", "x4-split-title")
+        meta_el.set("content", split_meta_title)
     return new_root
 
 
@@ -343,9 +373,80 @@ def _collect_toc_fragment_anchors(opf_root: etree._Element, opf_dir: str) -> dic
     return ncx_anchors if ncx_anchors else nav_anchors
 
 
-def _collect_page_break_classes(root: etree._Element, opf_dir: str, rel: str) -> set[str]:
-    """Find CSS class names declaring page-break-before: always / break-before: page."""
-    pb_classes: set[str] = set()
+def _collect_toc_file_titles(opf_root: etree._Element, opf_dir: str) -> dict[str, str]:
+    """Map normalized spine XHTML relative paths -> TOC label from NCX / EPUB3 Nav."""
+    manifest = _find_element(opf_root, "manifest")
+    if manifest is None:
+        return {}
+
+    ncx_whole: dict[str, str] = {}
+    ncx_first: dict[str, str] = {}
+    nav_whole: dict[str, str] = {}
+    nav_first: dict[str, str] = {}
+
+    def _record(whole_map: dict[str, str], first_map: dict[str, str], toc_dir: str, toc_rel: str, raw_src: str, label: str):
+        lbl = " ".join((label or "").split())
+        if not raw_src or not lbl:
+            return
+        has_frag = "#" in raw_src
+        file_part = raw_src.split("#", 1)[0]
+        clean_file = unquote(file_part).replace("\\", "/").strip()
+        target_rel = _normalize_rel(toc_dir, clean_file) if clean_file else toc_rel
+        first_map.setdefault(target_rel, lbl)
+        if not has_frag and target_rel not in whole_map:
+            whole_map[target_rel] = lbl
+
+    for item in manifest:
+        if not _is_element(item):
+            continue
+        raw_href = unquote(item.get("href", "")).replace("\\", "/")
+        toc_rel = posixpath.normpath(raw_href)
+        toc_dir = posixpath.dirname(toc_rel)
+        props = (item.get("properties") or "").split()
+        mtype = (item.get("media-type") or "").lower()
+        abs_p = os.path.join(opf_dir, toc_rel)
+        if not os.path.exists(abs_p):
+            continue
+
+        if mtype == "application/x-dtbncx+xml":
+            try:
+                t, _ = parse_xhtml_safe(Path(abs_p).read_bytes())
+                for np in t.iter():
+                    if local_name(np.tag) != "navpoint":
+                        continue
+                    lbl = ""
+                    src = ""
+                    for child in np:
+                        cn = local_name(child.tag)
+                        if cn == "navlabel":
+                            lbl = extract_clean_text(child)
+                        elif cn == "content":
+                            src = (child.get("src") or "").strip()
+                    _record(ncx_whole, ncx_first, toc_dir, toc_rel, src, lbl)
+            except Exception:
+                pass
+        elif "nav" in props:
+            try:
+                t, _ = parse_xhtml_safe(Path(abs_p).read_bytes())
+                for nav_el in t.iter():
+                    if local_name(nav_el.tag) == "nav":
+                        if any(k.endswith("type") and "toc" in v.lower() for k, v in nav_el.attrib.items()):
+                            for a in nav_el.iter():
+                                if local_name(a.tag) == "a":
+                                    _record(nav_whole, nav_first, toc_dir, toc_rel, (a.get("href") or "").strip(), extract_clean_text(a))
+                            break
+            except Exception:
+                pass
+
+    merged = dict(nav_first)
+    merged.update(nav_whole)
+    merged.update(ncx_first)
+    merged.update(ncx_whole)
+    return merged
+
+
+def _collect_css_texts(root: etree._Element, opf_dir: str, rel: str) -> list[str]:
+    """Collect inline <style> blocks and linked stylesheet contents for an XHTML document."""
     css_texts: list[str] = []
     rel_dir = posixpath.dirname(rel)
 
@@ -364,11 +465,172 @@ def _collect_page_break_classes(root: etree._Element, opf_dir: str, rel: str) ->
                         css_texts.append(Path(css_abs).read_text(encoding="utf-8", errors="ignore"))
                     except Exception:
                         pass
+    return css_texts
 
-    for css in css_texts:
+
+def _collect_page_break_classes(root: etree._Element, opf_dir: str, rel: str) -> set[str]:
+    """Find CSS class names declaring page-break-before: always / break-before: page."""
+    pb_classes: set[str] = set()
+    for css in _collect_css_texts(root, opf_dir, rel):
         for m in _CSS_RULE_PB_RE.finditer(css):
             pb_classes.add(m.group(1))
     return pb_classes
+
+
+def _is_large_margin_value(val_str: str) -> bool:
+    """Return True if a CSS length token represents >= 0.8em / 10pt / 12px."""
+    m = re.match(r"^\s*([\d.]+)\s*(em|rem|pt|px)\b", val_str, re.I)
+    if not m:
+        return False
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit in ("em", "rem"):
+        return val >= 0.8
+    if unit == "pt":
+        return val >= 10.0
+    if unit == "px":
+        return val >= 12.0
+    return False
+
+
+def _has_margin_gap(decl_block: str, edge: str) -> bool:
+    """Check whether a CSS declaration block sets a large vertical margin on `edge` ('top' or 'bottom')."""
+    prop_re = re.compile(rf"(?:^|[;\s])margin-{edge}\s*:\s*([^;}}]+)", re.I)
+    for m in prop_re.finditer(decl_block):
+        if _is_large_margin_value(m.group(1)):
+            return True
+    short_re = re.compile(r"(?:^|[;\s])margin\s*:\s*([^;\}]+)", re.I)
+    for m in short_re.finditer(decl_block):
+        toks = m.group(1).strip().split()
+        if not toks:
+            continue
+        if len(toks) == 1:
+            target_tok = toks[0]
+        elif len(toks) == 2:
+            target_tok = toks[0]
+        elif len(toks) >= 3:
+            target_tok = toks[0] if edge == "top" else toks[2]
+        else:
+            continue
+        if _is_large_margin_value(target_tok):
+            return True
+    return False
+
+
+def _collect_scene_gap_classes(root: etree._Element, opf_dir: str, rel: str) -> tuple[set[str], set[str]]:
+    """
+    Identify CSS classes indicating visual scene-break gaps:
+      - gap_after: classes with large margin-bottom or break/leading names
+      - gap_before: classes with large margin-top or fp/first/no-indent/break names
+    """
+    gap_after: set[str] = set()
+    gap_before: set[str] = set()
+
+    for css in _collect_css_texts(root, opf_dir, rel):
+        stripped = _CSS_COMMENT_RE.sub("", css)
+        for m in _CSS_RULE_BLOCK_RE.finditer(stripped):
+            sel_group = m.group(1)
+            decls = m.group(2)
+            has_bottom = _has_margin_gap(decls, "bottom")
+            has_top = _has_margin_gap(decls, "top")
+            for raw_sel in sel_group.split(","):
+                sel = raw_sel.strip()
+                if not sel:
+                    continue
+                last_part = sel.split()[-1]
+                for cls in _CSS_CLASS_TOK_RE.findall(last_part):
+                    if has_bottom or _GAP_AFTER_NAME_RE.match(cls):
+                        gap_after.add(cls)
+                    if has_top or _GAP_BEFORE_NAME_RE.match(cls):
+                        gap_before.add(cls)
+    return gap_after, gap_before
+
+
+def _is_valid_base_title(cand: str, rel: str, book_title: str) -> bool:
+    clean = " ".join((cand or "").split())
+    if not clean or not any(c.isalnum() for c in clean):
+        return False
+    if _GENERIC_STEM_RE.match(clean) or _GENERIC_BAD_TITLE_RE.match(clean):
+        return False
+    stem = Path(rel).stem
+    if clean.lower() == stem.lower():
+        return False
+    if book_title:
+        norm_c = re.sub(r"[^a-z0-9\s]+", "", norm_match_text(clean).lower()).strip()
+        norm_b = re.sub(r"[^a-z0-9\s]+", "", norm_match_text(book_title).lower()).strip()
+        if norm_b and len(norm_b) >= 3 and norm_c == norm_b:
+            return False
+    return True
+
+
+def _extract_chunk_base_title(
+    rel: str,
+    first_chunk_body: etree._Element,
+    toc_file_titles: dict[str, str],
+    book_title: str,
+) -> str:
+    """Resolve a human-readable chapter title for a split file, or '' if genuinely headingless."""
+    toc_lbl = toc_file_titles.get(rel, "")
+    if _is_valid_base_title(toc_lbl, rel, book_title):
+        return toc_lbl[:80]
+
+    heading_parts: list[str] = []
+    for el in first_chunk_body.iter():
+        if not _is_element(el):
+            continue
+        ln = local_name(el.tag)
+        cls = (el.get("class") or "").split()
+        if "x4-chapter-header" in cls:
+            ht = extract_clean_text(el)
+            if _is_valid_base_title(ht, rel, book_title):
+                return ht[:80]
+        if ln in ("h1", "h2", "h3"):
+            ht = extract_clean_text(el)
+            if ht and any(c.isalnum() for c in ht):
+                heading_parts.append(ht)
+                if len(heading_parts) >= 2:
+                    break
+        elif ln == "p" and heading_parts:
+            if len(extract_clean_text(el)) > 15:
+                break
+    if heading_parts:
+        joined = (
+            " — ".join(heading_parts)
+            if len(heading_parts) > 1 and len(heading_parts[0]) > 10
+            else " ".join(heading_parts)
+        )
+        if _is_valid_base_title(joined, rel, book_title):
+            return joined[:80]
+    return ""
+
+
+def _starts_with_dialogue(el: etree._Element) -> bool:
+    txt = extract_clean_text(el).lstrip()
+    return bool(txt) and txt[0] in _DIALOGUE_START_CHARS
+
+
+def _is_scene_start(
+    idx: int,
+    leaf_blocks: list[tuple[int, etree._Element]],
+    gap_after_classes: set[str],
+    gap_before_classes: set[str],
+) -> bool:
+    cur_el = leaf_blocks[idx][1]
+    cur_cls = (cur_el.get("class") or "").split()
+    cur_style = cur_el.get("style") or ""
+    if (gap_before_classes and any(c in gap_before_classes for c in cur_cls)) or (
+        cur_style and _has_margin_gap(cur_style, "top")
+    ):
+        return True
+    if idx > 0:
+        prev_el = leaf_blocks[idx - 1][1]
+        prev_cls = (prev_el.get("class") or "").split()
+        prev_style = prev_el.get("style") or ""
+        if (gap_after_classes and any(c in gap_after_classes for c in prev_cls)) or (
+            prev_style and _has_margin_gap(prev_style, "bottom")
+        ):
+            return True
+    return False
 
 
 def _index_body_elements(
@@ -468,14 +730,19 @@ def _detect_fallback_splits(
     pb_classes: set[str],
     toc_anchors: list[tuple[str, str]],
     book_title: str = "",
+    gap_after_classes: set[str] | None = None,
+    gap_before_classes: set[str] | None = None,
 ) -> tuple[list[tuple[etree._Element, str]], etree._Element | None, bool]:
     """
-    3-tier fallback splitter for giant (>= 30k words) headingless XHTML files:
-      Tier 1: NCX/Nav #fragment anchors resolving inside this file
-      Tier 2: CSS page-break-before: always / break-before: page, or spaced <hr> breaks
-      Tier 3: Balanced ~18k-word paragraph chunking
+    3-tier fallback splitter for giant headingless XHTML files:
+      Tier 1 (>= 30k words): NCX/Nav #fragment anchors resolving inside this file
+      Tier 2a (>= 30k words): CSS page-break-before: always / break-before: page
+      Tier 2b (>= 50k words): Spaced <hr> breaks
+      Tier 3 (>= 50k words): Balanced ~25k-word chunking snapped to scene breaks or non-dialogue paragraphs
     Returns (splits, trailing_trash_el, is_section_fallback).
     """
+    gap_after = gap_after_classes or set()
+    gap_before = gap_before_classes or set()
     total_words, total_media, id_map, page_breaks, hr_breaks, leaf_blocks = _index_body_elements(body, pb_classes)
     if total_words < GIANT_CHAPTER_WORD_THRESHOLD:
         return ([], None, False)
@@ -559,13 +826,17 @@ def _detect_fallback_splits(
         if len(kept_pb) >= 2 or (len(kept_pb) == 1 and kept_pb[0][0] >= 3000 and total_words - kept_pb[0][0] >= 3000):
             return ([(el, f"Section {i}") for i, (_, _, el) in enumerate(kept_pb, 1)], None, True)
 
+    # Leave continuous single-chapter files intact unless they exceed 50k words
+    if total_words < CONTINUOUS_CHAPTER_SPLIT_THRESHOLD:
+        return ([], None, False)
+
     # --- Tier 2b: Spaced <hr> breaks ---
     if hr_breaks:
-        min_hr_gap = 2500 if len(hr_breaks) <= 25 else max(4000, total_words // 25)
+        min_hr_gap = 3500 if len(hr_breaks) <= 25 else max(5000, total_words // 25)
         kept_hr: list[tuple[int, etree._Element]] = []
         last_pos = 0
         for pos, hr_el in hr_breaks:
-            if pos - last_pos >= min_hr_gap and (total_words - pos) >= 1500:
+            if pos - last_pos >= min_hr_gap and (total_words - pos) >= 2500:
                 split_target = _next_meaningful_sibling_or_self(hr_el)
                 if split_target is not body:
                     kept_hr.append((pos, split_target))
@@ -573,31 +844,50 @@ def _detect_fallback_splits(
         if kept_hr:
             return ([(el, f"Section {i}") for i, (_, el) in enumerate(kept_hr, 1)], None, True)
 
-    # --- Tier 3: Continuous prose balanced chunking ---
+    # --- Tier 3: Continuous prose balanced chunking (scene-break -> non-dialogue -> fallback) ---
     if leaf_blocks:
         n_chunks = max(2, round(total_words / FALLBACK_CHUNK_TARGET_WORDS))
         step = total_words / n_chunks
+        window = max(4000.0, step * 0.30)
         chosen: list[tuple[int, etree._Element]] = []
         last_chosen_pos = 0
 
         for k in range(1, n_chunks):
             target = k * step
-            best: tuple[int, etree._Element] | None = None
-            best_dist = float("inf")
-            for pos, el in leaf_blocks:
+            best_scene: tuple[float, int, etree._Element] | None = None
+            best_narr: tuple[float, int, etree._Element] | None = None
+            best_any: tuple[float, int, etree._Element] | None = None
+
+            for hr_pos, hr_el in hr_breaks:
+                if hr_pos - last_chosen_pos < 5000 or (total_words - hr_pos) < 5000:
+                    continue
+                dist = abs(hr_pos - target)
+                if dist <= window and (best_scene is None or dist < best_scene[0]):
+                    split_target = _next_meaningful_sibling_or_self(hr_el)
+                    if split_target is not body:
+                        best_scene = (dist, hr_pos, split_target)
+
+            for idx_b, (pos, el) in enumerate(leaf_blocks):
                 if el is body:
                     continue
-                if pos - last_chosen_pos < 3000 or (total_words - pos) < 3000:
+                if pos - last_chosen_pos < 5000 or (total_words - pos) < 5000:
                     continue
                 dist = abs(pos - target)
-                if dist < best_dist:
-                    best_dist = dist
-                    best = (pos, el)
-                elif pos > target and dist > best_dist:
-                    break
-            if best is not None:
-                chosen.append(best)
-                last_chosen_pos = best[0]
+                if dist <= window:
+                    if _is_scene_start(idx_b, leaf_blocks, gap_after, gap_before):
+                        if best_scene is None or dist < best_scene[0]:
+                            best_scene = (dist, pos, el)
+                    prev_is_dlg = idx_b > 0 and _starts_with_dialogue(leaf_blocks[idx_b - 1][1])
+                    if not _starts_with_dialogue(el) and not prev_is_dlg:
+                        if best_narr is None or dist < best_narr[0]:
+                            best_narr = (dist, pos, el)
+                if best_any is None or dist < best_any[0]:
+                    best_any = (dist, pos, el)
+
+            picked = best_scene or best_narr or best_any
+            if picked is not None:
+                chosen.append((picked[1], picked[2]))
+                last_chosen_pos = picked[1]
 
         if chosen:
             return ([(el, f"Section {i}") for i, (_, el) in enumerate(chosen, 1)], None, True)
@@ -635,6 +925,7 @@ def split_oversized_chapters(
     broken_toc = _is_toc_sparse(opf_root, opf_dir, len(story_items))
     allow_generic = (len(story_items) <= 3) or broken_toc
     toc_anchors_by_rel = _collect_toc_fragment_anchors(opf_root, opf_dir)
+    toc_file_titles = _collect_toc_file_titles(opf_root, opf_dir)
     book_title = ""
     for el in opf_root.iter():
         if local_name(el.tag) == "title" and el.text and el.text.strip():
@@ -657,7 +948,12 @@ def split_oversized_chapters(
         if words < 800:
             continue
 
-        pb_classes = _collect_page_break_classes(root, opf_dir, rel) if (split_enabled and words >= GIANT_CHAPTER_WORD_THRESHOLD) else set()
+        if split_enabled and words >= GIANT_CHAPTER_WORD_THRESHOLD:
+            pb_classes = _collect_page_break_classes(root, opf_dir, rel)
+            gap_after_classes, gap_before_classes = _collect_scene_gap_classes(root, opf_dir, rel)
+        else:
+            pb_classes = set()
+            gap_after_classes, gap_before_classes = set(), set()
         toc_anchors_for_file = toc_anchors_by_rel.get(rel, [])
 
         def _resolve_splits(target_body: etree._Element, target_words: int):
@@ -670,6 +966,8 @@ def split_oversized_chapters(
                     pb_classes,
                     toc_anchors_for_file,
                     book_title=book_title,
+                    gap_after_classes=gap_after_classes,
+                    gap_before_classes=gap_before_classes,
                 )
                 if fb_splits:
                     splits = fb_splits
@@ -756,8 +1054,15 @@ def split_oversized_chapters(
                 remaining.remove(ch)
                 first_body.insert(idx_c, ch)
 
-        if is_section_fallback and chunks:
-            chunks = [(b, f"Section {idx}") for idx, (b, _) in enumerate(chunks, 1)]
+        use_split_meta = False
+        if is_section_fallback and len(chunks) >= 2:
+            base_title = _extract_chunk_base_title(rel, chunks[0][0], toc_file_titles, book_title)
+            if base_title:
+                total_parts = len(chunks)
+                chunks = [(b, f"{base_title} ({idx}/{total_parts})") for idx, (b, _) in enumerate(chunks, 1)]
+                use_split_meta = True
+            else:
+                chunks = [(b, f"Section {idx}") for idx, (b, _) in enumerate(chunks, 1)]
 
         if len(chunks) < 2:
             continue
@@ -791,7 +1096,12 @@ def split_oversized_chapters(
                 if el_id:
                     id_map_for_file[el_id] = new_rel
 
-            doc_root = _clone_doc_with_body(root, chunk_body, chunk_title)
+            doc_root = _clone_doc_with_body(
+                root,
+                chunk_body,
+                chunk_title,
+                split_meta_title=chunk_title if use_split_meta else "",
+            )
             Path(new_abs).write_bytes(
                 etree.tostring(doc_root, xml_declaration=True, encoding="utf-8", pretty_print=True)
             )
