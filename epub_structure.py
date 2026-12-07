@@ -371,6 +371,8 @@ def fix_toc(epub_dir: str, opf_path: str, force_rebuild: bool = False) -> tuple[
 
     ncx_href = None
     ncx_id = None
+    ncx_item = None
+    spine_toc_id = (spine.get('toc') or '').strip()
     nav_candidates = []
     for item in manifest:
         if not _is_element(item):
@@ -379,9 +381,15 @@ def fix_toc(epub_dir: str, opf_path: str, force_rebuild: bool = False) -> tuple[
         media_type = (item.get('media-type') or '').lower()
         props = (item.get('properties') or '').split()
         href = item.get('href', '')
-        if media_type == 'application/x-dtbncx+xml':
-            ncx_href = href
-            ncx_id = iid
+        if (
+            media_type == 'application/x-dtbncx+xml'
+            or (spine_toc_id and iid == spine_toc_id)
+            or href.lower().endswith('.ncx')
+        ):
+            if ncx_item is None or media_type == 'application/x-dtbncx+xml':
+                ncx_item = item
+                ncx_href = href
+                ncx_id = iid
         is_xhtml = media_type in ('application/xhtml+xml', 'text/html')
         bname = Path(unquote(href)).name.lower() if href else ''
         if 'nav' in props or (
@@ -453,12 +461,16 @@ def fix_toc(epub_dir: str, opf_path: str, force_rebuild: bool = False) -> tuple[
 
     _generate_ncx(ncx_path, toc_chapters, ncx_href, opf_dir=opf_dir, doc_title=book_title)
 
-    if ncx_id is None:
+    if ncx_item is None:
         item = etree.SubElement(manifest, f'{{{NS_OPF}}}item')
         item.set('id', 'ncx')
         item.set('href', ncx_href)
         item.set('media-type', 'application/x-dtbncx+xml')
         spine.set('toc', 'ncx')
+    else:
+        ncx_item.set('media-type', 'application/x-dtbncx+xml')
+        if ncx_id and spine.get('toc') != ncx_id:
+            spine.set('toc', ncx_id)
 
     # Generate synced EPUB 3 nav.xhtml (update existing in-place and remove stale duplicate nav files)
     nav_href = unquote(nav_item.get('href', '')) if nav_item is not None else 'nav.xhtml'

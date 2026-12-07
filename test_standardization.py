@@ -1251,6 +1251,9 @@ def test_matter_leaks_and_mashed_publisher_title_pages(tmp_path):
     report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
     assert report.success, report.error
 
+    import posixpath
+    from urllib.parse import unquote
+
     with zipfile.ZipFile(dst) as zf:
         names = set(zf.namelist())
         assert "OEBPS/s001.xhtml" not in names
@@ -1574,6 +1577,9 @@ def test_straggler_pirate_outline_diacritic_title_and_front_copyright_blob(tmp_p
     report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
     assert report.success, report.error
 
+    import posixpath
+    from urllib.parse import unquote
+
     with zipfile.ZipFile(dst) as zf:
         names = set(zf.namelist())
         assert "OEBPS/Pre0002.xhtml" not in names
@@ -1805,6 +1811,9 @@ def test_crossink_no_important_and_indent_hygiene(tmp_path):
     report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
     assert report.success, report.error
 
+    import posixpath
+    from urllib.parse import unquote
+
     with zipfile.ZipFile(dst) as zf:
         for name in zf.namelist():
             if name.endswith((".css", ".xhtml", ".html", ".htm")):
@@ -1909,6 +1918,9 @@ def test_continuous_chapter_50k_threshold_scene_snap_and_part_labels(tmp_path):
     report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
     assert report.success, report.error
 
+    import posixpath
+    from urllib.parse import unquote
+
     with zipfile.ZipFile(dst) as zf:
         names = set(zf.namelist())
         # 35k chapter stays unsplit
@@ -1941,3 +1953,89 @@ def test_continuous_chapter_50k_threshold_scene_snap_and_part_labels(tmp_path):
             "June, 1950 (1/2)",
             "June, 1950 (2/2)",
         ]
+
+
+def test_unsafe_zip_cover_colon_and_wrong_ncx_mediatype(tmp_path):
+    """
+    Regression test for books #705 (colon ':' in cover image ZIP path) and #689
+    (NCX declared as media-type='text/xml' instead of 'application/x-dtbncx+xml'):
+      - extract_epub sanitizes Windows-illegal characters like ':' and updates OPF/XHTML refs
+      - fix_toc normalizes the NCX manifest item's media-type to application/x-dtbncx+xml
+    """
+    src = tmp_path / "colon_and_ncx.epub"
+    dst = tmp_path / "colon_and_ncx_x4.epub"
+    prose = " ".join(["essay"] * 120)
+
+    raw_cover = "Author - Title : Subtitle.jpg"
+    enc_cover = "Author%20-%20Title%20%3A%20Subtitle.jpg"
+
+    opf = f"""<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:colon-ncx</dc:identifier>
+    <dc:title>Title: Subtitle</dc:title><dc:creator>Author</dc:creator><dc:language>en</dc:language>
+    <meta name="cover" content="cov_id"/>
+  </metadata>
+  <manifest>
+    <item id="ncx" href="toc.ncx" media-type="text/xml"/>
+    <item id="covpg" href="Text/cover.xml" media-type="application/xhtml+xml"/>
+    <item id="cov_id" href="Images/{enc_cover}" media-type="image/jpeg"/>
+    <item id="c1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="covpg"/><itemref idref="c1"/></spine>
+</package>"""
+
+    cover_xml = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Cover</title></head><body>'
+        '<div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 400 600">'
+        f'<image width="400" height="600" xlink:href="../Images/{raw_cover}"/>'
+        '</svg></div></body></html>'
+    )
+    ncx = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+        '<head><meta name="dtb:uid" content="urn:uuid:colon-ncx"/></head>'
+        '<docTitle><text>Title: Subtitle</text></docTitle>'
+        '<navMap><navPoint id="p1" playOrder="1"><navLabel><text>Chapter 1</text></navLabel><content src="Text/ch1.xhtml"/></navPoint></navMap>'
+        '</ncx>'
+    )
+    _write_test_epub(
+        src,
+        {
+            f"Images/{raw_cover}": _jpg_bytes(400, 600, (30, 60, 90)),
+            "Text/cover.xml": cover_xml,
+            "Text/ch1.xhtml": _xhtml(f"<h1>Chapter 1</h1><p>{prose}</p>", title="Chapter 1"),
+            "toc.ncx": ncx,
+        },
+        opf,
+    )
+
+    report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
+    assert report.success, report.error
+
+    import posixpath
+    from urllib.parse import unquote
+
+    with zipfile.ZipFile(dst) as zf:
+        names = set(zf.namelist())
+        opf_out = etree.fromstring(zf.read("OEBPS/content.opf"))
+        man = {el.get("id"): el for el in opf_out.findall(".//{*}manifest/{*}item")}
+
+        # NCX item normalized to application/x-dtbncx+xml
+        ncx_items = [el for el in man.values() if el.get("href", "").endswith(".ncx")]
+        assert len(ncx_items) == 1
+        assert ncx_items[0].get("media-type") == "application/x-dtbncx+xml"
+
+        # Cover image survived without ':' and cover.xml <img src> resolves inside ZIP
+        cov_items = [el for el in man.values() if "cover-image" in (el.get("properties") or "").split()]
+        assert len(cov_items) == 1
+        cov_href = unquote(cov_items[0].get("href", ""))
+        assert ":" not in cov_href
+        assert f"OEBPS/{cov_href}" in names
+        assert "cover_generated" not in cov_href
+
+        cov_doc = etree.fromstring(zf.read("OEBPS/Text/cover.xml"))
+        img_el = next(el for el in cov_doc.iter() if el.tag.endswith("}img") or el.tag == "img")
+        resolved = posixpath.normpath(posixpath.join("OEBPS/Text", unquote(img_el.get("src", ""))))
+        assert resolved == f"OEBPS/{cov_href}"

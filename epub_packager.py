@@ -4,8 +4,11 @@ Handles: EPUB extraction, repackaging with correct mimetype-first ZIP structure,
 """
 
 import os
+import posixpath
+import re
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 # Files/dirs to exclude from packaged EPUB
 OS_ARTIFACTS = {
@@ -15,22 +18,100 @@ OS_ARTIFACT_DIRS = {
     '__MACOSX', '.git', '.svn',
 }
 
+_UNSAFE_WIN_CHARS_RE = re.compile(r'[:*?"<>|]')
+_TEXT_EXTS = {'.opf', '.ncx', '.xhtml', '.html', '.htm', '.xml', '.css'}
+
+
+def _sanitize_rel_path(rel_posix: str, used: set[str]) -> str:
+    parts = [ _UNSAFE_WIN_CHARS_RE.sub('_', p) for p in rel_posix.split('/') if p ]
+    cand = '/'.join(parts)
+    if not cand:
+        cand = '_'
+    if cand not in used:
+        used.add(cand)
+        return cand
+    stem, ext = posixpath.splitext(cand)
+    n = 1
+    while f"{stem}_{n}{ext}" in used:
+        n += 1
+    dedup = f"{stem}_{n}{ext}"
+    used.add(dedup)
+    return dedup
+
 
 def extract_epub(epub_path: str, dest_dir: str) -> None:
     """
     Extract an EPUB file to a directory.
-    Validates ZIP structure and prevents zip-slip attacks.
+    Validates ZIP structure, prevents zip-slip attacks, and sanitizes
+    Windows-illegal filename characters (e.g. ':') while updating references.
     """
     dest = os.path.abspath(dest_dir)
+    renamed: list[tuple[str, str]] = []
+    used_paths: set[str] = set()
 
     with zipfile.ZipFile(epub_path, 'r') as zf:
-        for entry in zf.namelist():
+        for info in zf.infolist():
+            entry = info.filename
             # Zip-slip prevention
             target = os.path.abspath(os.path.join(dest, entry))
             if not target.startswith(dest + os.sep) and target != dest:
                 raise ValueError(f"Unsafe path in EPUB: {entry}")
 
-        zf.extractall(dest)
+            entry_posix = entry.replace('\\', '/')
+            if info.is_dir():
+                clean_dir = '/'.join(_UNSAFE_WIN_CHARS_RE.sub('_', p) for p in entry_posix.split('/') if p)
+                if clean_dir:
+                    os.makedirs(os.path.join(dest, *clean_dir.split('/')), exist_ok=True)
+                continue
+
+            sanitized_posix = _sanitize_rel_path(entry_posix, used_paths)
+            out_path = os.path.join(dest, *sanitized_posix.split('/'))
+            out_abs = os.path.abspath(out_path)
+            if not out_abs.startswith(dest + os.sep) and out_abs != dest:
+                raise ValueError(f"Unsafe path in EPUB: {entry}")
+            os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+            with zf.open(info, 'r') as src_f, open(out_abs, 'wb') as dst_f:
+                dst_f.write(src_f.read())
+            if sanitized_posix != entry_posix:
+                renamed.append((entry_posix, sanitized_posix))
+
+    if renamed:
+        replacements: list[tuple[str, str]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        encoders = (
+            lambda s: s,
+            lambda s: quote(s, safe='/:@'),
+            lambda s: quote(s, safe='/'),
+            lambda s: quote(s, safe=''),
+        )
+        for old_p, new_p in sorted(renamed, key=lambda x: len(x[0]), reverse=True):
+            old_b = posixpath.basename(old_p)
+            new_b = posixpath.basename(new_p)
+            for enc in encoders:
+                for o_str, n_str in ((enc(old_p), enc(new_p)), (enc(old_b), enc(new_b))):
+                    if o_str and o_str != n_str and (o_str, n_str) not in seen_pairs:
+                        seen_pairs.add((o_str, n_str))
+                        replacements.append((o_str, n_str))
+        replacements.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+        for root, _, files in os.walk(dest):
+            for fname in files:
+                if Path(fname).suffix.lower() not in _TEXT_EXTS:
+                    continue
+                fpath = os.path.join(root, fname)
+                raw = Path(fpath).read_bytes()
+                enc_used = 'utf-8'
+                try:
+                    txt = raw.decode('utf-8')
+                except UnicodeDecodeError:
+                    enc_used = 'latin-1'
+                    txt = raw.decode('latin-1')
+                updated = txt
+                for o_str, n_str in replacements:
+                    if o_str in updated:
+                        updated = updated.replace(o_str, n_str)
+                if updated != txt:
+                    Path(fpath).write_bytes(updated.encode(enc_used))
 
 
 def package_epub(source_dir: str, output_path: str) -> None:
