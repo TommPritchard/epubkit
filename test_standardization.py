@@ -1056,7 +1056,7 @@ def test_critical_foreword_contributor_bio_epigraph_and_centered_images(tmp_path
         assert c1_out.count("x4-img-wrap") >= 2
         hs_css = zf.read("OEBPS/x4_house_style.css").decode("utf-8")
         assert ".x4-img-wrap, figure" in hs_css
-        assert "display: inline-block !important;" in hs_css
+        assert "display: inline-block;" in hs_css
 
         ncx_root = etree.fromstring(zf.read("OEBPS/toc.ncx"))
         labels = [el.text for el in ncx_root.xpath("//*[local-name()='navLabel']/*[local-name()='text']")]
@@ -1739,3 +1739,92 @@ def test_package_hygiene_parent_nav_dedup_manifest_and_unmanifested_clutter(tmp_
 
         ch1_out = zf.read("OEBPS/Text/ch1.xhtml").decode("utf-8")
         assert "page_styles.css" not in ch1_out
+
+
+def test_crossink_no_important_and_indent_hygiene(tmp_path):
+    """
+    CrossInk's CssParser.cpp does not strip '!important' from text-indent,
+    margin/padding, width/height, text-align, or font-style (falling back
+    to Pixels -> 1px indents and blocking Force Paragraph Indents).
+    Verify:
+      - Zero '!important' in x4_house_style.css, scrubbed publisher CSS, and inline styles
+      - Non-negative publisher text-indent is stripped while negative hanging indents survive
+      - Empty/anchor-only <p> after headings does not swallow 'x4-first'
+    """
+    src = tmp_path / "crossink_indent.epub"
+    dst = tmp_path / "crossink_indent_x4.epub"
+    prose = " ".join(["story"] * 120)
+
+    opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/opf" version="3.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:crossink-indent</dc:identifier>
+    <dc:title>Indent Hygiene</dc:title>
+    <dc:creator>Test Author</dc:creator>
+    <dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="cov" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+    <item id="pubcss" href="pub.css" media-type="text/css"/>
+    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="c1"/>
+  </spine>
+</package>"""
+
+    pub_css = (
+        ".body { font-family: Georgia !important; text-indent: 0 !important; margin-bottom: 0; }\n"
+        ".hang { margin-left: 1em; text-indent: -1.5em !important; }\n"
+        ".compact {margin-top:0;text-indent:0;text-align:center !important;}\n"
+    )
+    ch1_html = _xhtml(
+        '<h1>Chapter 1</h1>'
+        '<p><a id="page_1"/> </p>'
+        f'<p class="body" style="text-align: left !important;">First visible paragraph. {prose}</p>'
+        f'<p class="body">Second visible paragraph. {prose}</p>'
+        f'<p class="hang">Hanging indent paragraph. {prose}</p>'
+        f'<p class="compact">Compact paragraph. {prose}</p>',
+        title="Chapter 1",
+        extra_head='<link rel="stylesheet" type="text/css" href="pub.css"/>',
+    )
+    _write_test_epub(
+        src,
+        {
+            "cover.jpg": _png_bytes(480, 720, (40, 40, 40)),
+            "pub.css": pub_css,
+            "ch1.xhtml": ch1_html,
+        },
+        opf,
+    )
+
+    report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
+    assert report.success, report.error
+
+    with zipfile.ZipFile(dst) as zf:
+        for name in zf.namelist():
+            if name.endswith((".css", ".xhtml", ".html", ".htm")):
+                txt = zf.read(name).decode("utf-8", "replace")
+                assert "!important" not in txt.lower(), f"!important leaked in {name}"
+
+        hs_css = zf.read("OEBPS/x4_house_style.css").decode("utf-8")
+        assert "text-indent: 1.25em;" in hs_css
+        assert "text-align: justify;" in hs_css
+        assert "text-align: center;" in hs_css
+        assert "font-style: italic;" in hs_css
+        assert "p.fp" in hs_css
+
+        scrubbed_pub = zf.read("OEBPS/pub.css").decode("utf-8")
+        assert "text-indent: -1.5em" in scrubbed_pub
+        assert "text-indent: 0" not in scrubbed_pub
+        assert "margin-top:0;text-align:center;" in scrubbed_pub
+
+        ch1_out = zf.read("OEBPS/ch1.xhtml").decode("utf-8")
+        doc = etree.fromstring(ch1_out.encode("utf-8"))
+        ps = [el for el in doc.iter() if el.tag.endswith("}p") or el.tag == "p"]
+        anchor_p = [p for p in ps if p.find(".//{*}a") is not None][0]
+        first_p = [p for p in ps if "First visible paragraph." in "".join(p.itertext())][0]
+        second_p = [p for p in ps if "Second visible paragraph." in "".join(p.itertext())][0]
+        assert "x4-first" not in (anchor_p.get("class") or "").split()
+        assert "x4-first" in (first_p.get("class") or "").split()
+        assert "x4-first" not in (second_p.get("class") or "").split()

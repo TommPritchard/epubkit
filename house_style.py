@@ -49,240 +49,240 @@ TITLE_PAGE_FILENAME = "x4_title.xhtml"
 
 HOUSE_STYLE_CSS = """/* Xteink X4 Bookerly House Style (Landscape-tuned, 4-level grayscale) */
 html, body {
-  margin: 0 !important;
-  padding: 0 !important;
-  background-color: transparent !important;
-  color: #000000 !important;
-  font-family: "Bookerly", serif !important;
-  line-height: 1.38 !important;
-  text-align: justify !important;
-  hyphens: none !important;
-  -webkit-hyphens: none !important;
-  -epub-hyphens: none !important;
-  adobe-hyphenate: none !important;
-  overflow-wrap: break-word !important;
-  word-wrap: break-word !important;
+  margin: 0;
+  padding: 0;
+  background-color: transparent;
+  color: #000000;
+  font-family: "Bookerly", serif;
+  line-height: 1.38;
+  text-align: justify;
+  hyphens: none;
+  -webkit-hyphens: none;
+  -epub-hyphens: none;
+  adobe-hyphenate: none;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
   widows: 1;
   orphans: 1;
 }
 
 p {
-  margin: 0 !important;
-  padding: 0 !important;
-  text-indent: 1.25em !important;
-  text-align: justify !important;
-  line-height: 1.38 !important;
-  color: #000000 !important;
-  hyphens: none !important;
-  -webkit-hyphens: none !important;
-  -epub-hyphens: none !important;
-  adobe-hyphenate: none !important;
-  overflow-wrap: break-word !important;
-  word-wrap: break-word !important;
+  margin: 0;
+  padding: 0;
+  text-indent: 1.25em;
+  text-align: justify;
+  line-height: 1.38;
+  color: #000000;
+  hyphens: none;
+  -webkit-hyphens: none;
+  -epub-hyphens: none;
+  adobe-hyphenate: none;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 
 h1 + p, h2 + p, h3 + p, hr + p,
 .x4-chapter-header + p, .x4-scene-break + p,
-p.x4-first, p.first, p.no-indent, p.noindent {
-  text-indent: 0 !important;
+p.x4-first, p.first, p.fp, p.no-indent, p.noindent {
+  text-indent: 0;
 }
 
 body > div:first-child, body > section:first-child {
-  margin-top: 0 !important;
-  padding-top: 0 !important;
+  margin-top: 0;
+  padding-top: 0;
 }
 
 section, article, main {
-  margin-left: 0 !important;
-  margin-right: 0 !important;
-  padding-left: 0 !important;
-  padding-right: 0 !important;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
 }
 
 h1, h2, h3, h4 {
-  font-family: "Bookerly", serif !important;
-  color: #000000 !important;
-  text-align: center !important;
-  font-weight: normal !important;
-  line-height: 1.2 !important;
-  text-indent: 0 !important;
-  margin: 1.2em 0 0.7em 0 !important;
+  font-family: "Bookerly", serif;
+  color: #000000;
+  text-align: center;
+  font-weight: normal;
+  line-height: 1.2;
+  text-indent: 0;
+  margin: 1.2em 0 0.7em 0;
   page-break-after: avoid;
   break-after: avoid;
-  hyphens: none !important;
-  -webkit-hyphens: none !important;
+  hyphens: none;
+  -webkit-hyphens: none;
 }
 
 .x4-chapter-header {
-  text-align: center !important;
-  margin: 1.4em 0 1.0em 0 !important;
-  padding: 0 !important;
+  text-align: center;
+  margin: 1.4em 0 1.0em 0;
+  padding: 0;
   page-break-after: avoid;
   break-after: avoid;
 }
 
 .x4-ch-num {
-  font-size: 2.0em !important;
-  font-weight: normal !important;
-  line-height: 1.05 !important;
-  text-align: center !important;
-  text-indent: 0 !important;
-  margin: 0 !important;
+  font-size: 2.0em;
+  font-weight: normal;
+  line-height: 1.05;
+  text-align: center;
+  text-indent: 0;
+  margin: 0;
 }
 
 .x4-ch-title {
-  font-size: 1.05em !important;
-  font-style: italic !important;
-  font-weight: normal !important;
-  line-height: 1.25 !important;
-  text-align: center !important;
-  text-indent: 0 !important;
-  margin: 0.3em 0 0 0 !important;
+  font-size: 1.05em;
+  font-style: italic;
+  font-weight: normal;
+  line-height: 1.25;
+  text-align: center;
+  text-indent: 0;
+  margin: 0.3em 0 0 0;
 }
 
 .x4-ch-label {
-  font-size: 1.45em !important;
-  font-weight: normal !important;
-  line-height: 1.2 !important;
-  text-align: center !important;
-  text-indent: 0 !important;
-  margin: 0 !important;
+  font-size: 1.45em;
+  font-weight: normal;
+  line-height: 1.2;
+  text-align: center;
+  text-indent: 0;
+  margin: 0;
 }
 
 hr, hr.x4-scene-break {
-  border: 0 !important;
-  border-top: 1px solid #000000 !important;
-  background: transparent !important;
-  width: 35% !important;
-  height: 0 !important;
-  margin-top: 1.15em !important;
-  margin-bottom: 1.15em !important;
-  margin-left: 32.5% !important;
-  margin-right: 32.5% !important;
-  padding: 0 !important;
-  display: block !important;
+  border: 0;
+  border-top: 1px solid #000000;
+  background: transparent;
+  width: 35%;
+  height: 0;
+  margin-top: 1.15em;
+  margin-bottom: 1.15em;
+  margin-left: 32.5%;
+  margin-right: 32.5%;
+  padding: 0;
+  display: block;
 }
 
 blockquote {
-  margin: 0.9em 1.4em !important;
-  text-indent: 0 !important;
+  margin: 0.9em 1.4em;
+  text-indent: 0;
   font-style: italic;
 }
 
 blockquote p {
-  text-indent: 0 !important;
-  margin-bottom: 0.4em !important;
+  text-indent: 0;
+  margin-bottom: 0.4em;
 }
 
 img {
-  max-width: 100% !important;
-  height: auto !important;
+  max-width: 100%;
+  height: auto;
   display: block;
   margin: 0.8em auto;
 }
 
 .x4-img-wrap, figure {
-  text-align: center !important;
-  text-indent: 0 !important;
-  margin: 0.8em 0 !important;
+  text-align: center;
+  text-indent: 0;
+  margin: 0.8em 0;
 }
 
 .x4-img-wrap img, figure img {
-  display: inline-block !important;
-  max-width: 100% !important;
-  height: auto !important;
-  margin: 0 auto !important;
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
 }
 
 .x4-cover-wrap {
-  margin: 0 !important;
-  padding: 0 !important;
-  width: 100% !important;
-  text-align: center !important;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  text-align: center;
 }
 
 .x4-cover-img {
-  width: 100% !important;
-  max-width: 100% !important;
-  height: auto !important;
-  margin: 0 auto !important;
-  display: block !important;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  display: block;
 }
 
 .x4-title-page {
-  text-align: center !important;
-  margin: 22% 8% 0 8% !important;
-  padding: 0 !important;
+  text-align: center;
+  margin: 22% 8% 0 8%;
+  padding: 0;
 }
 
 .x4-title-book {
-  font-size: 1.7em !important;
-  font-weight: normal !important;
-  line-height: 1.22 !important;
-  text-align: center !important;
-  text-indent: 0 !important;
-  margin: 0 0 0.7em 0 !important;
-  page-break-before: auto !important;
-  break-before: auto !important;
+  font-size: 1.7em;
+  font-weight: normal;
+  line-height: 1.22;
+  text-align: center;
+  text-indent: 0;
+  margin: 0 0 0.7em 0;
+  page-break-before: auto;
+  break-before: auto;
 }
 
 hr.x4-title-rule, .x4-title-rule {
-  border: 0 !important;
-  border-top: 1px solid #000000 !important;
-  width: 16% !important;
-  height: 0 !important;
-  font-size: 0 !important;
-  line-height: 0 !important;
-  overflow: hidden !important;
-  margin-top: 0 !important;
-  margin-bottom: 0.7em !important;
-  margin-left: 42% !important;
-  margin-right: 42% !important;
-  display: block !important;
+  border: 0;
+  border-top: 1px solid #000000;
+  width: 16%;
+  height: 0;
+  font-size: 0;
+  line-height: 0;
+  overflow: hidden;
+  margin-top: 0;
+  margin-bottom: 0.7em;
+  margin-left: 42%;
+  margin-right: 42%;
+  display: block;
 }
 
 .x4-title-author {
-  font-size: 1.05em !important;
-  font-weight: normal !important;
+  font-size: 1.05em;
+  font-weight: normal;
   letter-spacing: 0.04em;
-  text-align: center !important;
-  text-indent: 0 !important;
-  margin: 0 !important;
+  text-align: center;
+  text-indent: 0;
+  margin: 0;
 }
 
 span.x4-dropcap-flat {
-  float: none !important;
-  font-size: inherit !important;
-  line-height: inherit !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  display: inline !important;
+  float: none;
+  font-size: inherit;
+  line-height: inherit;
+  margin: 0;
+  padding: 0;
+  display: inline;
 }
 
 table {
-  width: 100% !important;
-  max-width: 100% !important;
-  border-collapse: collapse !important;
-  margin: 0.9em 0 !important;
-  font-size: 0.9em !important;
-  table-layout: auto !important;
+  width: 100%;
+  max-width: 100%;
+  border-collapse: collapse;
+  margin: 0.9em 0;
+  font-size: 0.9em;
+  table-layout: auto;
 }
 
 th, td {
-  padding: 0.3em 0.4em !important;
-  border-bottom: 1px solid #888888 !important;
-  text-align: left !important;
-  vertical-align: top !important;
-  max-width: 100% !important;
-  white-space: normal !important;
-  overflow-wrap: break-word !important;
-  word-wrap: break-word !important;
-  text-indent: 0 !important;
+  padding: 0.3em 0.4em;
+  border-bottom: 1px solid #888888;
+  text-align: left;
+  vertical-align: top;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+  text-indent: 0;
 }
 
 td p, th p {
-  text-indent: 0 !important;
-  text-align: left !important;
+  text-indent: 0;
+  text-align: left;
 }
 """
 
@@ -368,12 +368,19 @@ _HOSTILE_CSS_RE = re.compile(
     re.I,
 )
 _FLOAT_CSS_RE = re.compile(r"float\s*:\s*(left|right)\s*;?", re.I)
+_IMPORTANT_RE = re.compile(r"\s*!important\b", re.I)
+_PUB_TEXT_INDENT_RE = re.compile(r"(?:^|[;\s{])text-indent\s*:\s*(?![-\s])[^;{}]*;?", re.I)
 
 
 def _scrub_css_declarations(css_text: str) -> str:
-    """Strip @page rules and hostile font, color, side-margin, hyphenation, and float-dropcap rules from CSS."""
+    """Strip @page rules, !important flags, non-negative text-indent, hostile font/color/margin/hyphenation, and float-dropcap rules from CSS."""
     cleaned = _AT_PAGE_RE.sub("", css_text)
+    cleaned = _IMPORTANT_RE.sub("", cleaned)
     cleaned = _HOSTILE_CSS_RE.sub(lambda m: "{" if m.group(0).lstrip().startswith("{") else " ", cleaned)
+    cleaned = _PUB_TEXT_INDENT_RE.sub(
+        lambda m: "{" if m.group(0).lstrip().startswith("{") else (";" if m.group(0).startswith(";") else " "),
+        cleaned,
+    )
     cleaned = _FLOAT_CSS_RE.sub("", cleaned)
     return cleaned
 
@@ -393,6 +400,7 @@ def _scrub_inline_style(style_str: str, tag_name: str = "") -> str:
     for part in parts:
         if ":" not in part:
             continue
+        part = _IMPORTANT_RE.sub("", part).strip()
         prop = part.split(":", 1)[0].strip().lower()
         val = part.split(":", 1)[1].strip().lower()
         if prop in HOSTILE_CSS_PROPS:
@@ -405,7 +413,8 @@ def _scrub_inline_style(style_str: str, tag_name: str = "") -> str:
             continue
         if is_layout_el and prop in ("width", "min-width") and _FIXED_WIDTH_RE.match(val):
             continue
-        kept.append(part)
+        if part:
+            kept.append(part)
     return "; ".join(kept)
 
 
@@ -665,6 +674,11 @@ def _normalize_scene_breaks_in_body(
         elif ln == "div" and "x4-chapter-header" in (el.get("class") or ""):
             prev_triggers_noindent = True
         elif ln == "p":
+            has_visible = bool(extract_clean_text(el)) or any(
+                local_name(c.tag) in ("img", "image", "svg") for c in el.iter()
+            )
+            if not has_visible:
+                continue
             if prev_triggers_noindent:
                 cur_cls = (el.get("class") or "").split()
                 if "x4-first" not in cur_cls:
