@@ -8,6 +8,7 @@ warnings, and SSE report metrics.
 import io
 import json
 import os
+import re
 import zipfile
 from pathlib import Path
 
@@ -509,31 +510,31 @@ def test_uniform_number_first_chapter_headers(tmp_path):
 
         c1 = zf.read("OEBPS/c1.xhtml").decode("utf-8")
         assert '<div class="x4-chapter-header" id="c04">' in c1
-        assert '<div class="x4-ch-num">4</div>' in c1
+        assert '<h1 class="x4-ch-num">4</h1>' in c1
         assert "CHAPTER" not in c1
         assert "rule.png" not in c1
         assert 'x4-first' in c1
 
         c2 = zf.read("OEBPS/c2.xhtml").decode("utf-8")
-        assert '<div class="x4-ch-num">19</div>' in c2
-        assert '<div class="x4-ch-title">The Haunting</div>' in c2
-        assert "<h2" not in c2
+        assert '<h1 class="x4-ch-num">19</h1>' in c2
+        assert '<h2 class="x4-ch-title">The Haunting</h2>' in c2
+        assert "<h2>" not in c2
 
         c3 = zf.read("OEBPS/c3.xhtml").decode("utf-8")
-        assert '<div class="x4-ch-num">2</div>' in c3
+        assert '<h1 class="x4-ch-num">2</h1>' in c3
         assert "<h3" not in c3
 
         c4 = zf.read("OEBPS/c4.xhtml").decode("utf-8")
-        assert '<div class="x4-ch-label">LIVID</div>' in c4
+        assert '<h1 class="x4-ch-label">LIVID</h1>' in c4
 
         c5 = zf.read("OEBPS/c5.xhtml").decode("utf-8")
         assert "x4-chapter-header" not in c5
         assert "The Rijksmuseum was far enough away to travel by tram." in c5
 
         c6 = zf.read("OEBPS/c6.xhtml").decode("utf-8")
-        assert '<div class="x4-ch-num">1</div>' in c6
-        assert '<div class="x4-ch-title">The EdgeRank Algorithm</div>' in c6
-        assert '<div class="x4-ch-num">TWO</div>' in c6
+        assert '<h1 class="x4-ch-num">1</h1>' in c6
+        assert '<h2 class="x4-ch-title">The EdgeRank Algorithm</h2>' in c6
+        assert '<h1 class="x4-ch-num">TWO</h1>' in c6
         assert 'EVEREST SUMMIT' in c6 and 'MAY 10' in c6
         assert 'line.png' not in c6
         assert "OEBPS/line.png" not in zf.namelist()
@@ -671,7 +672,7 @@ def test_visual_consistency_at_page_double_hr_header_hr_slug_toc_and_p_num(tmp_p
         assert '<div class="transition">' not in c1_out
 
         c9_out = zf.read("OEBPS/c9.xhtml").decode("utf-8")
-        assert '<div class="x4-ch-num">Nine</div>' in c9_out
+        assert '<h1 class="x4-ch-num">Nine</h1>' in c9_out
 
         ncx_root = etree.fromstring(zf.read("OEBPS/toc.ncx"))
         labels = [el.text for el in ncx_root.xpath("//*[local-name()='navLabel']/*[local-name()='text']")]
@@ -2039,3 +2040,92 @@ def test_unsafe_zip_cover_colon_and_wrong_ncx_mediatype(tmp_path):
         img_el = next(el for el in cov_doc.iter() if el.tag.endswith("}img") or el.tag == "img")
         resolved = posixpath.normpath(posixpath.join("OEBPS/Text", unquote(img_el.get("src", ""))))
         assert resolved == f"OEBPS/{cov_href}"
+
+
+def test_crossink_rendering_polish_headers_hr_title_and_dominant_body_css(tmp_path):
+    """
+    Verify all 4 CrossInk-specific rendering improvements:
+      1) Chapter headers emit <h1 class="x4-ch-num|x4-ch-label"> and <h2 class="x4-ch-title">
+      2) x4_title.xhtml uses native <hr class="x4-title-rule"/> and .x4-title-page uses 3.5em 0 0 0
+      3) hr / hr.x4-scene-break and hr.x4-title-rule use margin-left/right: auto
+      4) Dominant body-<p> publisher classes (>35% of <p>) lose vertical margins & text-align:left
+         while semantic classes (.leading, .epigraph) retain their margins untouched.
+    """
+    src = tmp_path / "crossink_polish.epub"
+    dst = tmp_path / "crossink_polish_x4.epub"
+
+    body_ps = "".join(f'<p class="calibre1">Paragraph {i} of narrative prose for testing body styles.</p>' for i in range(30))
+    ch1_html = _xhtml(
+        '<h1>Chapter 1: Into the Harbour</h1>'
+        '<p class="epigraph">An epigraph quotation at the top.</p>'
+        + body_ps
+        + '<p class="leading">End of scene one.</p>'
+        + '<p class="fp">Start of scene two.</p>',
+        title="Chapter 1",
+        extra_head='<link rel="stylesheet" type="text/css" href="style.css"/>',
+    )
+    pub_css = (
+        ".calibre1 { margin-bottom: 1em; text-align: left; font-style: normal; }\n"
+        ".calibre1, .epigraph { margin-top: 1em; }\n"
+        ".leading { margin-bottom: 1em; }\n"
+        ".fp { text-indent: 0; }\n"
+    )
+    opf = """<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/opf" version="2.0" unique-identifier="uid">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="uid">urn:uuid:crossink-polish</dc:identifier>
+    <dc:title>Polish Test</dc:title><dc:creator>Author</dc:creator><dc:language>en</dc:language>
+  </metadata>
+  <manifest>
+    <item id="cov" href="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+    <item id="css" href="style.css" media-type="text/css"/>
+    <item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"""
+    _write_test_epub(
+        src,
+        {
+            "cover.jpg": _jpg_bytes(480, 720, (25, 45, 70)),
+            "style.css": pub_css,
+            "ch1.xhtml": ch1_html,
+        },
+        opf,
+    )
+
+    report = process_epub(str(src), str(dst), ProcessingOptions(preset="story"))
+    assert report.success, report.error
+
+    with zipfile.ZipFile(dst) as zf:
+        c1_out = zf.read("OEBPS/ch1.xhtml").decode("utf-8")
+        assert '<h1 class="x4-ch-num">1</h1>' in c1_out
+        assert '<h2 class="x4-ch-title">Into the Harbour</h2>' in c1_out
+
+        title_out = zf.read("OEBPS/x4_title.xhtml").decode("utf-8")
+        assert '<hr class="x4-title-rule"/>' in title_out
+        assert '<div class="x4-title-rule">' not in title_out
+
+        hs_css = zf.read("OEBPS/x4_house_style.css").decode("utf-8")
+        assert "margin: 3.5em 0 0 0;" in hs_css
+        assert "margin-left: auto;" in hs_css
+        assert "margin-right: auto;" in hs_css
+        assert "margin-left: 32.5%;" not in hs_css
+        assert "margin-left: 42%;" not in hs_css
+
+        pub_out = zf.read("OEBPS/style.css").decode("utf-8")
+        # Dominant .calibre1 lost margin-bottom/margin-top/text-align: left while preserving font-style: normal
+        # Wait: .leading and .epigraph keep their margins!
+        assert ".leading" in pub_out and "margin-bottom: 1em" in pub_out
+        assert ".epigraph" in pub_out and "margin-top: 1em" in pub_out
+        # Check .calibre1 blocks specifically
+        cal_blocks = [
+            m.group(2)
+            for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", pub_out, re.S)
+            if ".calibre1" in m.group(1)
+        ]
+        assert cal_blocks
+        cal_joined = " ".join(cal_blocks).lower()
+        assert "margin-bottom" not in cal_joined
+        assert "margin-top" not in cal_joined
+        assert "text-align" not in cal_joined
+        assert "font-style: normal" in cal_joined

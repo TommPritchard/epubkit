@@ -123,7 +123,7 @@ h1, h2, h3, h4 {
 
 .x4-ch-num {
   font-size: 2.0em;
-  font-weight: normal;
+  font-weight: bold;
   line-height: 1.05;
   text-align: center;
   text-indent: 0;
@@ -142,7 +142,7 @@ h1, h2, h3, h4 {
 
 .x4-ch-label {
   font-size: 1.45em;
-  font-weight: normal;
+  font-weight: bold;
   line-height: 1.2;
   text-align: center;
   text-indent: 0;
@@ -157,8 +157,8 @@ hr, hr.x4-scene-break {
   height: 0;
   margin-top: 1.15em;
   margin-bottom: 1.15em;
-  margin-left: 32.5%;
-  margin-right: 32.5%;
+  margin-left: auto;
+  margin-right: auto;
   padding: 0;
   display: block;
 }
@@ -211,13 +211,13 @@ img {
 
 .x4-title-page {
   text-align: center;
-  margin: 22% 8% 0 8%;
+  margin: 3.5em 0 0 0;
   padding: 0;
 }
 
 .x4-title-book {
   font-size: 1.7em;
-  font-weight: normal;
+  font-weight: bold;
   line-height: 1.22;
   text-align: center;
   text-indent: 0;
@@ -234,10 +234,10 @@ hr.x4-title-rule, .x4-title-rule {
   font-size: 0;
   line-height: 0;
   overflow: hidden;
-  margin-top: 0;
+  margin-top: 0.5em;
   margin-bottom: 0.7em;
-  margin-left: 42%;
-  margin-right: 42%;
+  margin-left: auto;
+  margin-right: auto;
   display: block;
 }
 
@@ -383,6 +383,108 @@ def _scrub_css_declarations(css_text: str) -> str:
     )
     cleaned = _FLOAT_CSS_RE.sub("", cleaned)
     return cleaned
+
+
+_SPECIAL_SEMANTIC_P_CLASSES = frozenset({
+    "fp", "first", "noindent", "no-indent", "leading", "center", "centered",
+    "right", "italic", "quote", "blockquote", "epigraph", "verse", "poem",
+    "poetry", "scene-break", "space-break",
+})
+_DOMINANT_STRIP_PROPS = frozenset({
+    "margin", "margin-top", "margin-bottom", "padding", "padding-top", "padding-bottom",
+})
+_SIMPLE_P_CLASS_SEL_RE = re.compile(r"^(?:p)?\.([A-Za-z0-9_-]+)$", re.I)
+_CSS_COMMENT_STRIP_RE = re.compile(r"/\*.*?\*/", re.S)
+_CSS_BLOCK_RE = re.compile(r"([^{}]+)\{([^{}]*)\}", re.S)
+
+
+def _detect_dominant_body_p_classes(opf_dir: str, story_rels: list[str]) -> set[str]:
+    """Identify publisher CSS classes applied to > 35% of non-empty body <p> tags."""
+    total_p = 0
+    cls_counts: dict[str, int] = {}
+    for rel in story_rels:
+        abs_p = os.path.join(opf_dir, rel)
+        if not os.path.exists(abs_p):
+            continue
+        try:
+            root, _ = parse_xhtml_safe(Path(abs_p).read_bytes())
+        except Exception:
+            continue
+        body = get_body(root)
+        for el in body.iter():
+            if not _is_element(el) or local_name(el.tag) != "p":
+                continue
+            if not extract_clean_text(el):
+                continue
+            total_p += 1
+            for cls in (el.get("class") or "").split():
+                cls_counts[cls] = cls_counts.get(cls, 0) + 1
+    if total_p < 20:
+        return set()
+    threshold = total_p * 0.35
+    return {
+        cls
+        for cls, cnt in cls_counts.items()
+        if cnt > threshold
+        and not cls.lower().startswith("x4-")
+        and cls.lower() not in _SPECIAL_SEMANTIC_P_CLASSES
+    }
+
+
+def _strip_dominant_body_decls(decls: str) -> str:
+    parts = [p.strip() for p in decls.split(";") if p.strip()]
+    kept: list[str] = []
+    for part in parts:
+        if ":" not in part:
+            continue
+        prop, val = part.split(":", 1)
+        prop_l = prop.strip().lower()
+        val_l = val.strip().lower()
+        if prop_l in _DOMINANT_STRIP_PROPS:
+            continue
+        if prop_l == "text-align" and val_l == "left":
+            continue
+        kept.append(part)
+    return "; ".join(kept)
+
+
+def _scrub_dominant_body_rules(css_text: str, dominant_classes: set[str]) -> str:
+    """Scrub vertical spacing and text-align:left from dominant publisher body-<p> classes only."""
+    if not dominant_classes or not css_text:
+        return css_text
+    cleaned = _CSS_COMMENT_STRIP_RE.sub("", css_text)
+
+    def _replace_block(m: re.Match) -> str:
+        sel_group = m.group(1)
+        decls = m.group(2)
+        if sel_group.lstrip().startswith("@"):
+            return m.group(0)
+        dom_sels: list[str] = []
+        other_sels: list[str] = []
+        for raw_sel in sel_group.split(","):
+            s = raw_sel.strip()
+            if not s:
+                continue
+            ms = _SIMPLE_P_CLASS_SEL_RE.match(s)
+            if ms and ms.group(1) in dominant_classes:
+                dom_sels.append(s)
+            else:
+                other_sels.append(s)
+        if not dom_sels:
+            return m.group(0)
+        stripped = _strip_dominant_body_decls(decls)
+        if stripped == decls.strip().rstrip(";"):
+            return m.group(0)
+        out_parts: list[str] = []
+        if other_sels:
+            out_parts.append(f"{', '.join(other_sels)} {{{decls}}}")
+        if stripped:
+            out_parts.append(f"{', '.join(dom_sels)} {{ {stripped}; }}")
+        else:
+            out_parts.append(f"{', '.join(dom_sels)} {{ }}")
+        return "\n".join(out_parts)
+
+    return _CSS_BLOCK_RE.sub(_replace_block, cleaned)
 
 
 _TABLE_TAGS = ("table", "colgroup", "col", "tr", "td", "th")
@@ -1024,20 +1126,20 @@ def _format_number_first_headings(
                     header_div.append(anc)
 
             if num_part:
-                num_div = etree.SubElement(header_div, f"{ns_prefix}div" if ns_prefix else "div")
-                num_div.set("class", "x4-ch-num")
-                num_div.text = num_part
+                num_h = etree.SubElement(header_div, f"{ns_prefix}h1" if ns_prefix else "h1")
+                num_h.set("class", "x4-ch-num")
+                num_h.text = num_part
             elif label_part:
-                lbl_div = etree.SubElement(header_div, f"{ns_prefix}div" if ns_prefix else "div")
-                lbl_div.set("class", "x4-ch-label")
-                lbl_div.text = label_part
+                lbl_h = etree.SubElement(header_div, f"{ns_prefix}h1" if ns_prefix else "h1")
+                lbl_h.set("class", "x4-ch-label")
+                lbl_h.text = label_part
 
             if sub_lines:
-                sub_div = etree.SubElement(header_div, f"{ns_prefix}div" if ns_prefix else "div")
-                sub_div.set("class", "x4-ch-title")
-                sub_div.text = sub_lines[0]
+                sub_h = etree.SubElement(header_div, f"{ns_prefix}h2" if ns_prefix else "h2")
+                sub_h.set("class", "x4-ch-title")
+                sub_h.text = sub_lines[0]
                 for extra_line in sub_lines[1:]:
-                    br = etree.SubElement(sub_div, f"{ns_prefix}br" if ns_prefix else "br")
+                    br = etree.SubElement(sub_h, f"{ns_prefix}br" if ns_prefix else "br")
                     br.tail = f" {extra_line}"
 
             header_div.tail = consumed[-1].tail
@@ -1100,7 +1202,7 @@ def _build_title_xhtml(title: str, author: str, lang: str) -> bytes:
         '<body>\n'
         '<div class="x4-title-page">\n'
         f'  <h1 class="x4-title-book">{esc(title or "Untitled")}</h1>\n'
-        '  <div class="x4-title-rule">&#160;</div>\n'
+        '  <hr class="x4-title-rule"/>\n'
         f'  {author_html}\n'
         '</div>\n'
         '</body>\n</html>\n'
@@ -1354,6 +1456,20 @@ def apply_house_style(
 
     id_to_item = {it.get("id", ""): it for it in manifest if _is_element(it)}
 
+    # Gather story spine files first so CSS scrubbing can identify dominant publisher body-<p> classes
+    spine_rels: list[str] = []
+    for itemref in spine:
+        if not _is_element(itemref):
+            continue
+        it = id_to_item.get(itemref.get("idref", ""))
+        if it is not None:
+            rel = posixpath.normpath(unquote(it.get("href", "")).replace("\\", "/"))
+            if os.path.exists(os.path.join(opf_dir, rel)):
+                spine_rels.append(rel)
+
+    story_rels = [r for r in spine_rels if r != cover_xhtml_rel]
+    dominant_body_classes = _detect_dominant_body_p_classes(opf_dir, story_rels) if standardize_layout else set()
+
     # Inject x4_house_style.css into OPF root & manifest
     if standardize_layout:
         css_abs = os.path.join(opf_dir, HOUSE_STYLE_FILENAME)
@@ -1376,22 +1492,12 @@ def apply_house_style(
                 if os.path.exists(c_abs):
                     raw_css = Path(c_abs).read_text(encoding="utf-8", errors="ignore")
                     scrubbed = _scrub_css_declarations(raw_css)
+                    if dominant_body_classes:
+                        scrubbed = _scrub_dominant_body_rules(scrubbed, dominant_body_classes)
                     if scrubbed != raw_css:
                         Path(c_abs).write_text(scrubbed, encoding="utf-8")
                         report.css_files_scrubbed += 1
 
-    # Gather story spine files
-    spine_rels: list[str] = []
-    for itemref in spine:
-        if not _is_element(itemref):
-            continue
-        it = id_to_item.get(itemref.get("idref", ""))
-        if it is not None:
-            rel = posixpath.normpath(unquote(it.get("href", "")).replace("\\", "/"))
-            if os.path.exists(os.path.join(opf_dir, rel)):
-                spine_rels.append(rel)
-
-    story_rels = [r for r in spine_rels if r != cover_xhtml_rel]
     ornament_rels = _detect_ornament_images(opf_dir, story_rels) if normalize_scene_breaks else set()
 
     # Stream one story XHTML file at a time (Render 512 MB RAM safe)
@@ -1466,6 +1572,8 @@ def apply_house_style(
                 for st_el in list(head):
                     if _is_element(st_el) and local_name(st_el.tag) == "style" and st_el.text:
                         scrubbed_st = _scrub_css_declarations(st_el.text).strip()
+                        if dominant_body_classes and scrubbed_st:
+                            scrubbed_st = _scrub_dominant_body_rules(scrubbed_st, dominant_body_classes).strip()
                         if scrubbed_st:
                             st_el.text = scrubbed_st
                         else:
