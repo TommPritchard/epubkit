@@ -131,8 +131,8 @@ def update_opf_remove_fonts(opf_path: str, font_files: list[str]) -> int:
     return removed
 
 
-def add_image_to_opf(opf_path: str, image_href: str, image_id: str) -> None:
-    """Add a new image entry to the OPF manifest."""
+def add_image_to_opf(opf_path: str, image_href: str, image_id: str, is_cover: bool = True) -> None:
+    """Add a new image entry to the OPF manifest (and register cover metadata when is_cover=True)."""
     tree = etree.parse(opf_path)
     root = tree.getroot()
 
@@ -144,6 +144,19 @@ def add_image_to_opf(opf_path: str, image_href: str, image_id: str) -> None:
     item.set('id', image_id)
     item.set('href', image_href)
     item.set('media-type', 'image/jpeg')
+    if is_cover:
+        item.set('properties', 'cover-image')
+        metadata = _find_element(root, 'metadata')
+        if metadata is not None:
+            has_cover_meta = any(
+                _is_element(m) and (m.tag.split('}')[-1] if '}' in str(m.tag) else str(m.tag)) == 'meta'
+                and m.get('name') == 'cover'
+                for m in metadata
+            )
+            if not has_cover_meta:
+                m_el = etree.SubElement(metadata, f'{{{NS_OPF}}}meta')
+                m_el.set('name', 'cover')
+                m_el.set('content', image_id)
 
     tree.write(opf_path, xml_declaration=True, encoding='utf-8', pretty_print=True)
 

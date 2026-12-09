@@ -1223,7 +1223,10 @@ def ensure_cover_entry(
     cover_xhtml_rel: str | None = None,
 ) -> tuple[bool, bool]:
     """
-    Guarantee clean Cover -> Standardized Minimal Title Page -> Story ordering at the front of spine.
+    Guarantee clean Standardized Minimal Title Page -> Story ordering at spine[0],
+    with NO cover XHTML page to click through on open, while preserving and
+    registering the cover image in OPF (<meta name="cover"> + properties="cover-image")
+    so e-reader lockscreens and library thumbnails display the full cover.
     Safe to call again after `generate_missing_cover` runs!
     Returns (cover_ensured, title_created).
     """
@@ -1241,55 +1244,53 @@ def ensure_cover_entry(
     cover_ensured = False
     title_created = False
 
-    # Check whether spine[0] is already a cover page
     spine_els = [s for s in spine if _is_element(s)]
-    has_cover_page = False
-    existing_cover_href = None
     has_title_page = False
+    cover_spine_els = []
+    cover_item_ids: set[str] = set()
+    cover_hrefs_to_drop: list[str] = []
 
-    for s in spine_els[:2]:
-        item = id_to_item.get(s.get("idref", ""))
-        if item is not None:
-            href = unquote(item.get("href", ""))
-            norm_href = posixpath.normpath(href.replace("\\", "/"))
-            if (
-                (cover_xhtml_rel and norm_href == cover_xhtml_rel)
-                or Path(href).name == COVER_PAGE_FILENAME
-                or is_cover_stem(href)
-            ):
-                has_cover_page = True
-                if not existing_cover_href:
-                    existing_cover_href = norm_href
-            if Path(href).name == TITLE_PAGE_FILENAME:
-                has_title_page = True
-
-    insert_pos = 0
-    if cover_img_href and not has_cover_page:
-        cover_abs = os.path.join(opf_dir, COVER_PAGE_FILENAME)
-        Path(cover_abs).write_bytes(_build_cover_xhtml(cover_img_href, title))
-
-        cid = "x4-cover-page"
-        if cid not in id_to_item:
-            c_item = etree.Element(f"{{{NS_OPF}}}item")
-            c_item.set("id", cid)
-            c_item.set("href", COVER_PAGE_FILENAME)
-            c_item.set("media-type", "application/xhtml+xml")
-            manifest.append(c_item)
-        c_ref = etree.Element(f"{{{NS_OPF}}}itemref")
-        c_ref.set("idref", cid)
-        spine.insert(0, c_ref)
-        insert_pos = 1
-        cover_ensured = True
-    elif has_cover_page:
-        # Standardize existing cover XHTML so every book renders full-width centered (no tiny stamp covers!)
-        if existing_cover_href:
-            resolved_cov_img = cover_img_href
-            existing_abs = os.path.join(opf_dir, existing_cover_href)
-            cov_dir = posixpath.dirname(existing_cover_href)
-            if not resolved_cov_img and os.path.exists(existing_abs):
-                # Fallback for hash-named cover images (e.g. Wolfskin) not marked cover-image in OPF
+    for idx, s in enumerate(spine_els):
+        idref = s.get("idref", "")
+        item = id_to_item.get(idref)
+        if item is None:
+            continue
+        href = unquote(item.get("href", ""))
+        norm_href = posixpath.normpath(href.replace("\\", "/"))
+        if Path(href).name == TITLE_PAGE_FILENAME:
+            has_title_page = True
+            continue
+        is_front_cover = (
+            (cover_xhtml_rel and norm_href == cover_xhtml_rel)
+            or Path(href).name == COVER_PAGE_FILENAME
+            or (idx < 2 and is_cover_stem(href))
+        )
+        if is_front_cover:
+            # Safety guard: never strip a real story chapter that happens to have a cover-like stem
+            abs_p = os.path.join(opf_dir, norm_href)
+            if os.path.exists(abs_p) and Path(href).name != COVER_PAGE_FILENAME and norm_href != cover_xhtml_rel:
                 try:
-                    c_root, _ = parse_xhtml_safe(Path(existing_abs).read_bytes())
+                    c_root, _ = parse_xhtml_safe(Path(abs_p).read_bytes())
+                    c_body = get_body(c_root)
+                    words = len(" ".join((c_body.itertext() if c_body is not None else [])).split())
+                    if words >= 40:
+                        continue
+                except Exception:
+                    pass
+            cover_spine_els.append(s)
+            cover_item_ids.add(idref)
+            if norm_href not in cover_hrefs_to_drop:
+                cover_hrefs_to_drop.append(norm_href)
+
+    # Before removing cover XHTML(s), discover any unregistered hash-named cover image referenced inside
+    resolved_cov_img = cover_img_href
+    if not resolved_cov_img:
+        for cov_href in cover_hrefs_to_drop:
+            cov_abs = os.path.join(opf_dir, cov_href)
+            cov_dir = posixpath.dirname(cov_href)
+            if os.path.exists(cov_abs):
+                try:
+                    c_root, _ = parse_xhtml_safe(Path(cov_abs).read_bytes())
                     for el in c_root.iter():
                         eln = local_name(el.tag)
                         if eln == "img" and el.get("src"):
@@ -1303,36 +1304,62 @@ def ensure_cover_entry(
                 except Exception:
                     pass
             if resolved_cov_img:
-                # Register resolved cover image in OPF if missing so pruning & generate_missing_cover keep it
-                cov_item = next(
-                    (
-                        it for it in manifest
-                        if _is_element(it)
-                        and posixpath.normpath(unquote(it.get("href", "")).replace("\\", "/")) == resolved_cov_img
-                    ),
-                    None,
-                )
-                if cov_item is not None:
-                    props = (cov_item.get("properties") or "").split()
-                    if "cover-image" not in props:
-                        cov_item.set("properties", " ".join(props + ["cover-image"]).strip())
-                        cover_ensured = True
-                    meta_el = _find_element(opf_root, "metadata")
-                    has_cover_meta = any(
-                        _is_element(m) and local_name(m.tag) == "meta" and m.get("name") == "cover"
-                        for m in opf_root.iter()
-                    )
-                    if meta_el is not None and not has_cover_meta and cov_item.get("id"):
-                        m_el = etree.SubElement(meta_el, f"{{{NS_OPF}}}meta")
-                        m_el.set("name", "cover")
-                        m_el.set("content", cov_item.get("id", ""))
-                        cover_ensured = True
+                break
 
-                rel_img = posixpath.relpath(resolved_cov_img, cov_dir) if cov_dir else resolved_cov_img
-                rel_css = posixpath.relpath(HOUSE_STYLE_FILENAME, cov_dir) if cov_dir else HOUSE_STYLE_FILENAME
-                Path(existing_abs).parent.mkdir(parents=True, exist_ok=True)
-                Path(existing_abs).write_bytes(_build_cover_xhtml(rel_img, title, css_href=rel_css))
-        insert_pos = 1
+    # Always register BOTH EPUB 3 (properties="cover-image") and EPUB 2 (<meta name="cover">)
+    # on the cover image so CrossInk lockscreen/library covers work without any cover XHTML in spine
+    if resolved_cov_img:
+        cov_item = next(
+            (
+                it for it in manifest
+                if _is_element(it)
+                and posixpath.normpath(unquote(it.get("href", "")).replace("\\", "/")) == resolved_cov_img
+            ),
+            None,
+        )
+        if cov_item is not None:
+            props = (cov_item.get("properties") or "").split()
+            if "cover-image" not in props:
+                cov_item.set("properties", " ".join(props + ["cover-image"]).strip())
+                cover_ensured = True
+            meta_el = _find_element(opf_root, "metadata")
+            has_cover_meta = any(
+                _is_element(m) and local_name(m.tag) == "meta" and m.get("name") == "cover"
+                for m in opf_root.iter()
+            )
+            if meta_el is not None and not has_cover_meta and cov_item.get("id"):
+                m_el = etree.SubElement(meta_el, f"{{{NS_OPF}}}meta")
+                m_el.set("name", "cover")
+                m_el.set("content", cov_item.get("id", ""))
+                cover_ensured = True
+
+    # Remove cover XHTML pages from spine, manifest, guide, and disk (Option 1: land directly on Title Page)
+    remaining_spine_count = len(spine_els) - len(cover_spine_els)
+    if cover_spine_els and (remaining_spine_count > 0 or (ensure_title_page and (title or author))):
+        for s in cover_spine_els:
+            if s.getparent() is spine:
+                spine.remove(s)
+        for cid in cover_item_ids:
+            c_it = id_to_item.get(cid)
+            if c_it is not None and c_it.getparent() is manifest:
+                manifest.remove(c_it)
+        guide = _find_element(opf_root, "guide")
+        if guide is not None:
+            for ref in list(guide):
+                if not _is_element(ref):
+                    continue
+                ref_type = (ref.get("type") or "").strip().lower()
+                ref_href = posixpath.normpath(unquote((ref.get("href") or "").split("#")[0]).replace("\\", "/"))
+                if ref_type in ("cover", "cover-page") or ref_href in cover_hrefs_to_drop:
+                    guide.remove(ref)
+        for cov_href in cover_hrefs_to_drop:
+            cov_abs = os.path.join(opf_dir, cov_href)
+            if os.path.exists(cov_abs):
+                try:
+                    os.remove(cov_abs)
+                except OSError:
+                    pass
+        cover_ensured = True
 
     if ensure_title_page and not has_title_page and (title or author):
         title_abs = os.path.join(opf_dir, TITLE_PAGE_FILENAME)
@@ -1347,7 +1374,7 @@ def ensure_cover_entry(
             manifest.append(t_item)
         t_ref = etree.Element(f"{{{NS_OPF}}}itemref")
         t_ref.set("idref", tid)
-        spine.insert(insert_pos, t_ref)
+        spine.insert(0, t_ref)
         title_created = True
 
     if cover_ensured or title_created:

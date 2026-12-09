@@ -150,8 +150,15 @@ def test_story_trimming_cascade_and_edge_protections(tmp_path):
         assert "OEBPS/chapter-1-2.xhtml" in names
         assert "OEBPS/index_split_005.html" in names
         assert "OEBPS/Ill-Go-On-epl.xhtml" in names
-        assert "OEBPS/x4_cover.xhtml" in names
+        assert "OEBPS/x4_cover.xhtml" not in names
         assert "OEBPS/x4_title.xhtml" in names
+        assert "OEBPS/cover.jpg" in names
+        opf_out = zf.read("OEBPS/content.opf").decode("utf-8")
+        assert 'cover-image' in opf_out
+        assert 'name="cover"' in opf_out
+        opf_root = etree.fromstring(opf_out.encode("utf-8"))
+        spine_ids = [el.get("idref") for el in opf_root.iter() if el.tag.endswith("itemref")]
+        assert spine_ids[0] == "x4-title-page"
         assert "OEBPS/x4_house_style.css" in names
         assert "OEBPS/toc.ncx" in names
         assert "OEBPS/nav.xhtml" in names
@@ -432,7 +439,8 @@ def test_toc_fallback_ignores_book_title_and_avoids_duplicate_calibre_cover(tmp_
     with zipfile.ZipFile(dst) as zf:
         names = set(zf.namelist())
         assert "OEBPS/x4_cover.xhtml" not in names
-        assert "OEBPS/calibre-titlepage.xhtml" in names
+        assert "OEBPS/calibre-titlepage.xhtml" not in names
+        assert "OEBPS/cover.jpg" in names
         assert "OEBPS/x4_title.xhtml" in names
 
         ncx_out = zf.read("OEBPS/toc.ncx").decode("utf-8")
@@ -598,7 +606,9 @@ def test_inline_footnotes_section_and_duplicate_cover_itemref_kept(tmp_path):
         manifest_ids = {el.get("id") for el in opf_out.iter() if el.tag.endswith("item")}
         spine_ids = [el.get("idref") for el in opf_out.iter() if el.tag.endswith("itemref")]
         assert all(sid in manifest_ids for sid in spine_ids)
-        assert spine_ids.count("cov") == 1
+        assert "cov" not in spine_ids
+        assert spine_ids[0] == "x4-title-page"
+        assert "OEBPS/cover.jpg" in zf.namelist()
 
 
 def test_visual_consistency_at_page_double_hr_header_hr_slug_toc_and_p_num(tmp_path):
@@ -943,9 +953,8 @@ def test_cover_page_hash_image_preserved_and_windows_case_safe(tmp_path):
     with zipfile.ZipFile(dst) as zf:
         names = set(zf.namelist())
         assert "OEBPS/Images/image-ANFQKZZB.jpg" in names
+        assert "OEBPS/Text/coverpage.xhtml" not in names
         assert not any("cover_generated" in n for n in names)
-        cov_out = zf.read("OEBPS/Text/coverpage.xhtml").decode("utf-8")
-        assert "../Images/image-ANFQKZZB.jpg" in cov_out
         opf_out = zf.read("OEBPS/content.opf").decode("utf-8")
         assert 'cover-image' in opf_out
         assert 'name="cover"' in opf_out
@@ -1634,9 +1643,8 @@ def test_opf_image_manifest_updates_with_posix_slashes(tmp_path):
         assert "OEBPS/Images/Cover.png" not in names
         assert "OEBPS/Images/fig.jpeg" not in names
 
-        cov_out = zf.read("OEBPS/Text/Cover.xhtml").decode("utf-8")
+        assert "OEBPS/Text/Cover.xhtml" not in names
         ch1_out = zf.read("OEBPS/Text/ch1.xhtml").decode("utf-8")
-        assert "../Images/Cover.jpg" in cov_out
         assert "../Images/fig.jpg" in ch1_out
 
         opf_root = etree.fromstring(zf.read("OEBPS/content.opf"))
@@ -2028,18 +2036,16 @@ def test_unsafe_zip_cover_colon_and_wrong_ncx_mediatype(tmp_path):
         assert len(ncx_items) == 1
         assert ncx_items[0].get("media-type") == "application/x-dtbncx+xml"
 
-        # Cover image survived without ':' and cover.xml <img src> resolves inside ZIP
+        # Cover image survived without ':', registered for lockscreen, and cover.xml omitted from spine
         cov_items = [el for el in man.values() if "cover-image" in (el.get("properties") or "").split()]
         assert len(cov_items) == 1
         cov_href = unquote(cov_items[0].get("href", ""))
         assert ":" not in cov_href
         assert f"OEBPS/{cov_href}" in names
         assert "cover_generated" not in cov_href
-
-        cov_doc = etree.fromstring(zf.read("OEBPS/Text/cover.xml"))
-        img_el = next(el for el in cov_doc.iter() if el.tag.endswith("}img") or el.tag == "img")
-        resolved = posixpath.normpath(posixpath.join("OEBPS/Text", unquote(img_el.get("src", ""))))
-        assert resolved == f"OEBPS/{cov_href}"
+        assert "OEBPS/Text/cover.xml" not in names
+        spine_ids = [el.get("idref") for el in opf_out.findall(".//{*}spine/{*}itemref")]
+        assert spine_ids[0] == "x4-title-page"
 
 
 def test_crossink_rendering_polish_headers_hr_title_and_dominant_body_css(tmp_path):
