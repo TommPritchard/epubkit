@@ -101,6 +101,7 @@ section, article, main {
 
 h1, h2, h3, h4 {
   font-family: "Bookerly", serif;
+  font-size: 1em;
   color: #000000;
   text-align: center;
   font-weight: normal;
@@ -122,27 +123,29 @@ h1, h2, h3, h4 {
 }
 
 .x4-ch-num {
-  font-size: 2.0em;
+  font-size: 1em;
   font-weight: bold;
-  line-height: 1.05;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
   text-align: center;
   text-indent: 0;
   margin: 0;
 }
 
 .x4-ch-title {
-  font-size: 1.05em;
+  font-size: 1em;
   font-style: italic;
   font-weight: normal;
   line-height: 1.25;
   text-align: center;
   text-indent: 0;
-  margin: 0.3em 0 0 0;
+  margin: 0.35em 0 0 0;
 }
 
 .x4-ch-label {
-  font-size: 1.45em;
+  font-size: 1em;
   font-weight: bold;
+  letter-spacing: 0.06em;
   line-height: 1.2;
   text-align: center;
   text-indent: 0;
@@ -216,9 +219,10 @@ img {
 }
 
 .x4-title-book {
-  font-size: 1.7em;
+  font-size: 1em;
   font-weight: bold;
-  line-height: 1.22;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
   text-align: center;
   text-indent: 0;
   margin: 0 0 0.7em 0;
@@ -242,7 +246,7 @@ hr.x4-title-rule, .x4-title-rule {
 }
 
 .x4-title-author {
-  font-size: 1.05em;
+  font-size: 1em;
   font-weight: normal;
   letter-spacing: 0.04em;
   text-align: center;
